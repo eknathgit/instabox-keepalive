@@ -37,7 +37,10 @@ jobs:
           query="${KEEPALIVE_URL#*\?}"
           health="${base}healthz?${query}"
 
-          code=$(curl -sS -o /tmp/health.json -w '%{http_code}' \
+          # instabox validates _token, sets a cookie, then 303-redirects to the
+          # canonical path, so follow redirects and keep the cookie jar.
+          code=$(curl -sS -L -c /tmp/cookies -b /tmp/cookies \
+            -o /tmp/health.json -w '%{http_code}' \
             --max-time 30 --retry 2 --retry-delay 5 "$health" || true)
           echo "health endpoint returned HTTP $code"
 
