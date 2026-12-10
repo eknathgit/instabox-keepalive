@@ -1,0 +1,54 @@
+name: Keepalive
+
+on:
+  schedule:
+    # GitHub cron is UTC and cannot express an exact 25-minute interval
+    # (25 does not divide 60). Firing at :00, :25 and :50 means the gap is
+    # never more than 25 minutes, with a 10-minute wrap at the hour.
+    - cron: "0,25,50 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    name: Ping sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check app health
+        env:
+          KEEPALIVE_URL: ${{ secrets.KEEPALIVE_URL }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${KEEPALIVE_URL:-}" ]; then
+            echo "::error::KEEPALIVE_URL secret is not set"
+            exit 1
+          fi
+
+          # Turn https://host/?_token=... into https://host/healthz?_token=...
+          base="${KEEPALIVE_URL%%\?*}"
+          query="${KEEPALIVE_URL#*\?}"
+          health="${base}healthz?${query}"
+
+          code=$(curl -sS -o /tmp/health.json -w '%{http_code}' \
+            --max-time 30 --retry 2 --retry-delay 5 "$health" || true)
+          echo "health endpoint returned HTTP $code"
+
+          if [ "$code" != "200" ]; then
+            echo "::error::Sandbox health check failed (HTTP $code)"
+            head -c 500 /tmp/health.json 2>/dev/null || true
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/health.json'))
+          print(f"ok={d.get('ok')} model={d.get('model')}")
+          PY
